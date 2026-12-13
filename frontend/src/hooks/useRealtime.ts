@@ -3,9 +3,13 @@ import { wsUrl } from '@/lib/api'
 import { useChat } from '@/stores/chat'
 import { useCall } from '@/stores/call'
 
-/** Satu koneksi WebSocket global, dikirim per conversation aktif + fallback global room. */
+/**
+ * Satu WebSocket ke room conversation yang sedang aktif.
+ * Saat activeId berubah, reconnect ke room baru agar broadcast DO sampai.
+ */
 export function useRealtime() {
   const socketRef = useRef<WebSocket | null>(null)
+  const activeId = useChat((s) => s.activeId)
   const handleEvent = useChat((s) => s.handleEvent)
   const handleCall = useCall((s) => s.handleSignal)
 
@@ -13,14 +17,19 @@ export function useRealtime() {
     let closed = false
     let ws: WebSocket | null = null
     let retry = 0
+    const room = activeId || 'global'
 
     function connect() {
       if (closed) return
-      ws = new WebSocket(wsUrl('global'))
+      ws = new WebSocket(wsUrl(room))
       socketRef.current = ws
 
       ws.onopen = () => {
         retry = 0
+        // pastikan server join room yang benar
+        if (activeId) {
+          ws?.send(JSON.stringify({ type: 'join', conversationId: activeId }))
+        }
       }
       ws.onmessage = (event) => {
         try {
@@ -43,9 +52,7 @@ export function useRealtime() {
     }
 
     connect()
-    const sock = socketRef.current
 
-    // keepalive
     const iv = setInterval(() => {
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }))
     }, 25000)
@@ -53,10 +60,17 @@ export function useRealtime() {
     return () => {
       closed = true
       clearInterval(iv)
-      sock?.close()
+      if (ws && activeId) {
+        try {
+          ws.send(JSON.stringify({ type: 'leave', conversationId: activeId }))
+        } catch {
+          // ignore
+        }
+      }
       ws?.close()
+      socketRef.current = null
     }
-  }, [handleEvent, handleCall])
+  }, [activeId, handleEvent, handleCall])
 
   return socketRef
 }
