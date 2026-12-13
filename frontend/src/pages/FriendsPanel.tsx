@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { UserPlus, Search, Check, X, Ban, Copy, CheckCheck, MessageSquare, Loader2 } from 'lucide-react'
-import { api } from '@/lib/api'
+import { api, resolveAvatarUrl } from '@/lib/api'
 import type { PublicUser, FriendWithMeta } from '@/lib/types'
 import { useAuth } from '@/stores/auth'
 import { useChat } from '@/stores/chat'
@@ -37,7 +37,6 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
     }
   }, [])
 
-  // Load pertama + auto-polling setiap 8 detik
   useEffect(() => {
     void load()
     pollRef.current = setInterval(() => {
@@ -419,10 +418,12 @@ export function Avatar({
           ? 'ring-red-400'
           : 'ring-slate-600'
 
+  const src = resolveAvatarUrl(user.avatar_url)
+
   return (
     <div className={`relative shrink-0 rounded-full ring-2 ${ring}`} style={{ width: size, height: size }}>
-      {user.avatar_url ? (
-        <img src={user.avatar_url} alt={user.display_name} className="h-full w-full rounded-full object-cover" />
+      {src ? (
+        <img src={src} alt={user.display_name} className="h-full w-full rounded-full object-cover" />
       ) : (
         <div
           className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-neon-blue/60 to-neon-purple/60 font-semibold text-white"
