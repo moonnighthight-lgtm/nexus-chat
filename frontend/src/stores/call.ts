@@ -7,7 +7,6 @@ type SignalPayload = {
   kind: SignalKind
   sdp?: string
   candidate?: RTCIceCandidateInit
-  from?: string
 }
 
 type CallPayload = {
@@ -46,7 +45,7 @@ let pc: RTCPeerConnection | null = null
 let ws: WebSocket | null = null
 let localStream: MediaStream | null = null
 let screenStream: MediaStream | null = null
-/** Offer dari caller — baru di-setRemoteDescription saat user tekan Angkat */
+let camTrackBackup: MediaStreamTrack | null = null
 let pendingOfferSdp: string | null = null
 const pendingCandidates: RTCIceCandidateInit[] = []
 
@@ -56,14 +55,14 @@ const ICE_SERVERS: RTCIceServer[] = [
 ]
 
 function sendWs(msg: unknown) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
+  if (ws?.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(msg))
   } else {
-    console.warn('[call] WS belum siap', msg)
+    console.warn('[call] WS not ready', msg)
   }
 }
 
-function stopTracks(stream: MediaStream | null) {
+function stopTracks(stream: MediaStream | null | undefined) {
   stream?.getTracks().forEach((t) => {
     try {
       t.stop()
@@ -89,9 +88,56 @@ function stopLocal() {
   localStream = null
   stopTracks(screenStream)
   screenStream = null
+  camTrackBackup = null
 }
 
-function createPeer(onRemote: (stream: MediaStream) => void): RTCPeerConnection {
+function resetUi() {
+  useCall.setState({
+    status: 'idle',
+    direction: 'idle',
+    peerStream: null,
+    localStream: null,
+    callId: null,
+    conversationId: null,
+    micMuted: false,
+    camOff: false,
+    screenSharing: false,
+  })
+}
+
+async function flushCandidates() {
+  if (!pc?.remoteDescription) return
+  while (pendingCandidates.length) {
+    const c = pendingCandidates.shift()
+    if (!c) break
+    try {
+      await pc.addIceCandidate(c)
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** Renegotiate after addTrack / replaceTrack (screen share, add camera) */
+async function renegotiate() {
+  const { conversationId, direction } = useCall.getState()
+  if (!pc || !conversationId) return
+  // Hanya sisi yang “polite” / punya local offer role: outgoing memulai, atau siapa pun yang butuh
+  try {
+    const offer = await pc.createOffer()
+    await pc.setLocalDescription(offer)
+    sendWs({
+      type: 'signal',
+      conversationId,
+      payload: { kind: 'offer', sdp: offer.sdp } satisfies SignalPayload,
+    })
+  } catch (err) {
+    console.error('[call] renegotiate failed', err)
+  }
+  void direction
+}
+
+function createPeer(): RTCPeerConnection {
   if (pc) {
     try {
       pc.close()
@@ -99,22 +145,33 @@ function createPeer(onRemote: (stream: MediaStream) => void): RTCPeerConnection 
       /* ignore */
     }
   }
+
   const peer = new RTCPeerConnection({ iceServers: ICE_SERVERS })
   pc = peer
 
   peer.ontrack = (e) => {
-    // Gabungkan track ke satu MediaStream agar audio+video ikut
-    let stream = e.streams[0]
-    if (!stream) {
-      stream = new MediaStream()
+    // Satu stream gabungan agar audio selalu ikut
+    const prev = useCall.getState().peerStream
+    const stream = prev ?? new MediaStream()
+    if (!stream.getTracks().some((t) => t.id === e.track.id)) {
       stream.addTrack(e.track)
     }
-    onRemote(stream)
+    // Kalau browser kasih streams[0], merge track-nya
+    if (e.streams[0]) {
+      e.streams[0].getTracks().forEach((t) => {
+        if (!stream.getTracks().some((x) => x.id === t.id)) stream.addTrack(t)
+      })
+    }
+    useCall.setState({ peerStream: stream, status: 'active' })
   }
 
   peer.onconnectionstatechange = () => {
-    if (peer.connectionState === 'connected') {
+    const st = peer.connectionState
+    if (st === 'connected') {
       useCall.setState({ status: 'active' })
+    }
+    if (st === 'failed') {
+      console.warn('[call] connection failed')
     }
   }
 
@@ -132,33 +189,6 @@ function createPeer(onRemote: (stream: MediaStream) => void): RTCPeerConnection 
   }
 
   return peer
-}
-
-async function flushCandidates() {
-  if (!pc?.remoteDescription) return
-  while (pendingCandidates.length) {
-    const c = pendingCandidates.shift()
-    if (!c) break
-    try {
-      await pc.addIceCandidate(c)
-    } catch {
-      /* ignore */
-    }
-  }
-}
-
-function resetUiState() {
-  useCall.setState({
-    status: 'idle',
-    direction: 'idle',
-    peerStream: null,
-    localStream: null,
-    callId: null,
-    conversationId: null,
-    micMuted: false,
-    camOff: false,
-    screenSharing: false,
-  })
 }
 
 export const useCall = create<CallState>((set, get) => ({
@@ -189,25 +219,17 @@ export const useCall = create<CallState>((set, get) => ({
       localStream: stream,
       peerStream: null,
       micMuted: false,
-      camOff: !stream.getVideoTracks().some((t) => t.enabled),
+      camOff: video ? false : true,
       screenSharing: false,
     })
 
-    // 1) Beritahu lawan: ada panggilan masuk
     sendWs({
       type: 'call',
       conversationId,
       call: { action: 'ringing', callId, video } satisfies CallPayload,
     })
 
-    // 2) Caller buat PC + offer (callee belum answer sampai tekan Angkat)
-    const peer = createPeer((remote) => {
-      set({ peerStream: remote })
-      if (get().status === 'connecting' || get().status === 'active') {
-        set({ status: 'active' })
-      }
-    })
-
+    const peer = createPeer()
     for (const track of stream.getTracks()) {
       peer.addTrack(track, stream)
     }
@@ -223,10 +245,8 @@ export const useCall = create<CallState>((set, get) => ({
         conversationId,
         payload: { kind: 'offer', sdp: offer.sdp } satisfies SignalPayload,
       })
-      // Tetap "ringing" di UI outgoing sampai lawan accept / media nyambung
-      // status connecting hanya setelah lawan accept
     } catch (err) {
-      console.error('[call] offer failed', err)
+      console.error('[call] createOffer', err)
       get().end()
     }
   },
@@ -238,16 +258,9 @@ export const useCall = create<CallState>((set, get) => ({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
+        audio: { echoCancellation: true, noiseSuppression: true },
         video: video
-          ? {
-              facingMode: 'user',
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-            }
+          ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
           : false,
       })
       localStream = stream
@@ -258,48 +271,43 @@ export const useCall = create<CallState>((set, get) => ({
         camOff: !video,
       })
 
-      const peer =
-        pc ??
-        createPeer((remote) => {
-          set({ peerStream: remote, status: 'active' })
-        })
+      const peer = pc ?? createPeer()
 
-      // Pasang track lokal
       for (const track of stream.getTracks()) {
         const sender = peer.getSenders().find((s) => s.track?.kind === track.kind)
         if (sender) await sender.replaceTrack(track)
         else peer.addTrack(track, stream)
       }
 
-      // Beritahu caller: diangkat
       sendWs({
         type: 'call',
         conversationId,
         call: { action: 'accept', callId, video } satisfies CallPayload,
       })
 
-      // Baru sekarang set remote offer + buat answer
-      if (!pendingOfferSdp) {
-        console.warn('[call] belum ada offer, menunggu...')
-        // offer mungkin masih dalam perjalanan; answer dibuat saat offer datang
-        return
+      const applyAnswer = async (sdp: string) => {
+        if (!pc) return
+        await pc.setRemoteDescription({ type: 'offer', sdp })
+        await flushCandidates()
+        const answer = await pc.createAnswer()
+        await pc.setLocalDescription(answer)
+        sendWs({
+          type: 'signal',
+          conversationId,
+          payload: { kind: 'answer', sdp: answer.sdp } satisfies SignalPayload,
+        })
+        set({ status: 'active' })
       }
 
-      await peer.setRemoteDescription({ type: 'offer', sdp: pendingOfferSdp })
-      pendingOfferSdp = null
-      await flushCandidates()
-
-      const answer = await peer.createAnswer()
-      await peer.setLocalDescription(answer)
-      sendWs({
-        type: 'signal',
-        conversationId,
-        payload: { kind: 'answer', sdp: answer.sdp } satisfies SignalPayload,
-      })
-      set({ status: 'active' })
+      if (pendingOfferSdp) {
+        const sdp = pendingOfferSdp
+        pendingOfferSdp = null
+        await applyAnswer(sdp)
+      }
+      // jika offer belum ada, handleSignal('offer') akan jawab saat status connecting
     } catch (err) {
-      console.error('[call] accept failed', err)
-      alert('Gagal mengakses mikrofon/kamera. Izinkan di browser lalu coba lagi.')
+      console.error('[call] accept', err)
+      alert('Gagal akses mikrofon/kamera. Izinkan permission browser.')
       get().decline()
     }
   },
@@ -315,7 +323,7 @@ export const useCall = create<CallState>((set, get) => ({
     }
     cleanupPc()
     stopLocal()
-    resetUiState()
+    resetUi()
   },
 
   end() {
@@ -334,7 +342,7 @@ export const useCall = create<CallState>((set, get) => ({
     }
     cleanupPc()
     stopLocal()
-    resetUiState()
+    resetUi()
   },
 
   toggleMic() {
@@ -345,7 +353,7 @@ export const useCall = create<CallState>((set, get) => ({
   },
 
   async toggleCam() {
-    if (!localStream) return
+    if (!localStream || !pc) return
     let track = localStream.getVideoTracks()[0]
     if (track) {
       track.enabled = !track.enabled
@@ -353,13 +361,14 @@ export const useCall = create<CallState>((set, get) => ({
       return
     }
     try {
-      const cam = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user' },
-      })
+      const cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } })
       track = cam.getVideoTracks()[0]
       localStream.addTrack(track)
-      if (pc) {
+      const sender = pc.getSenders().find((s) => s.track?.kind === 'video')
+      if (sender) await sender.replaceTrack(track)
+      else {
         pc.addTrack(track, localStream)
+        await renegotiate()
       }
       set({ localStream, camOff: false, video: true })
     } catch {
@@ -370,53 +379,74 @@ export const useCall = create<CallState>((set, get) => ({
   async toggleScreen() {
     const { conversationId, screenSharing } = get()
     if (!conversationId || !pc) return
+
     try {
       if (!screenSharing) {
-        const screen = await navigator.mediaDevices.getDisplayMedia({ video: true })
+        const screen = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: 15 },
+          audio: false,
+        })
         screenStream = screen
         const track = screen.getVideoTracks()[0]
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'video')
-        if (sender) await sender.replaceTrack(track)
-        else pc.addTrack(track, screen)
+        if (!track) return
+
+        // Simpan track kamera untuk dikembalikan nanti
+        const camSender = pc.getSenders().find((s) => s.track?.kind === 'video')
+        camTrackBackup = camSender?.track ?? localStream?.getVideoTracks()[0] ?? null
+
+        if (camSender) {
+          await camSender.replaceTrack(track)
+        } else {
+          pc.addTrack(track, screen)
+          await renegotiate()
+        }
+
         track.onended = () => {
-          void get().toggleScreen()
+          if (get().screenSharing) void get().toggleScreen()
         }
         set({ screenSharing: true })
       } else {
+        // Kembalikan kamera
         stopTracks(screenStream)
         screenStream = null
-        let camTrack = localStream?.getVideoTracks()[0]
-        if (!camTrack) {
-          const cam = await navigator.mediaDevices.getUserMedia({ video: true })
-          camTrack = cam.getVideoTracks()[0]
-          localStream?.addTrack(camTrack)
-        }
         const sender = pc.getSenders().find((s) => s.track?.kind === 'video')
-        if (sender && camTrack) await sender.replaceTrack(camTrack)
-        set({ screenSharing: false })
+        let back = camTrackBackup
+        if (!back || back.readyState === 'ended') {
+          try {
+            const cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } })
+            back = cam.getVideoTracks()[0]
+            if (localStream && back) {
+              localStream.getVideoTracks().forEach((t) => {
+                localStream!.removeTrack(t)
+                t.stop()
+              })
+              localStream.addTrack(back)
+            }
+          } catch {
+            back = null
+          }
+        }
+        if (sender) {
+          await sender.replaceTrack(back)
+        }
+        camTrackBackup = null
+        set({ screenSharing: false, localStream })
       }
-    } catch {
-      /* cancel */
+    } catch (err) {
+      console.warn('[call] screen share cancelled/failed', err)
     }
   },
 
   handleSignal(data) {
     const state = get()
 
-    // ——— Call control ———
     if (data.type === 'call' && data.call) {
       const call = data.call
       const convId = data.conversationId ?? state.conversationId
 
-      // Panggilan masuk — HANYA UI ringing, JANGAN answer
       if (call.action === 'ringing' && state.status === 'idle') {
         pendingOfferSdp = null
-        createPeer((remote) => {
-          set({ peerStream: remote })
-          if (get().status === 'connecting' || get().status === 'active') {
-            set({ status: 'active' })
-          }
-        })
+        createPeer()
         set({
           conversationId: convId ?? null,
           callId: call.callId,
@@ -429,8 +459,12 @@ export const useCall = create<CallState>((set, get) => ({
         return
       }
 
-      // Lawan mengangkat (kita yang outgoing)
-      if (call.action === 'accept' && state.direction === 'outgoing' && call.callId === state.callId) {
+      // Lawan mengangkat → pemanggil WAJIB keluar dari "Memanggil..."
+      if (
+        call.action === 'accept' &&
+        state.direction === 'outgoing' &&
+        call.callId === state.callId
+      ) {
         set({ status: 'connecting' })
         return
       }
@@ -441,12 +475,11 @@ export const useCall = create<CallState>((set, get) => ({
       ) {
         cleanupPc()
         stopLocal()
-        resetUiState()
+        resetUi()
       }
       return
     }
 
-    // ——— SDP / ICE ———
     if (data.type !== 'signal' || !data.payload) return
     const payload = data.payload
     const convId = data.conversationId ?? state.conversationId
@@ -455,27 +488,29 @@ export const useCall = create<CallState>((set, get) => ({
       if (state.status !== 'idle') {
         cleanupPc()
         stopLocal()
-        resetUiState()
+        resetUi()
       }
       return
     }
 
-    // OFFER — hanya untuk incoming; simpan, JANGAN auto-answer
+    // OFFER
     if (payload.kind === 'offer' && payload.sdp) {
-      if (state.direction === 'outgoing') return // ignore (bukan untuk kita)
+      // Caller mengabaikan offer awalnya sendiri (sudah di-exclude di DO),
+      // tapi HARUS menjawab offer renegotiation (screen share) saat active.
+      void (async () => {
+        try {
+          if (!pc) createPeer()
+          if (!pc) return
 
-      pendingOfferSdp = payload.sdp
+          // Incoming pertama: simpan sampai Angkat
+          if (state.direction === 'incoming' && state.status === 'ringing') {
+            pendingOfferSdp = payload.sdp!
+            return
+          }
 
-      // Jika user sudah tekan Angkat sebelum offer sampai → selesaikan answer sekarang
-      if (state.status === 'connecting' || state.status === 'active') {
-        void (async () => {
-          try {
-            if (!pc) {
-              createPeer((remote) => set({ peerStream: remote, status: 'active' }))
-            }
-            if (!pc || !pendingOfferSdp) return
-            await pc.setRemoteDescription({ type: 'offer', sdp: pendingOfferSdp })
-            pendingOfferSdp = null
+          // Incoming sudah angkat, offer baru datang
+          if (state.direction === 'incoming' && (state.status === 'connecting' || state.status === 'active')) {
+            await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp })
             await flushCandidates()
             const answer = await pc.createAnswer()
             await pc.setLocalDescription(answer)
@@ -485,32 +520,54 @@ export const useCall = create<CallState>((set, get) => ({
               payload: { kind: 'answer', sdp: answer.sdp } satisfies SignalPayload,
             })
             set({ status: 'active' })
-          } catch (err) {
-            console.error('[call] late answer', err)
+            return
           }
-        })()
-      }
-      return
-    }
 
-    // ANSWER — hanya untuk outgoing (caller)
-    if (payload.kind === 'answer' && payload.sdp) {
-      if (state.direction !== 'outgoing') return
-      void (async () => {
-        try {
-          if (!pc) return
-          if (pc.signalingState !== 'have-local-offer') return
-          await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp })
-          await flushCandidates()
-          set({ status: 'active' })
+          // Outgoing active: answer renegotiation (screen share lawan)
+          if (state.direction === 'outgoing' && (state.status === 'active' || state.status === 'connecting')) {
+            if (pc.signalingState === 'stable' || pc.signalingState === 'have-local-offer') {
+              // glare: rollback jika perlu
+              if (pc.signalingState === 'have-local-offer') {
+                await pc.setLocalDescription({ type: 'rollback' } as RTCSessionDescriptionInit)
+              }
+            }
+            await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp })
+            await flushCandidates()
+            const answer = await pc.createAnswer()
+            await pc.setLocalDescription(answer)
+            sendWs({
+              type: 'signal',
+              conversationId: convId,
+              payload: { kind: 'answer', sdp: answer.sdp } satisfies SignalPayload,
+            })
+            set({ status: 'active' })
+          }
         } catch (err) {
-          console.error('[call] answer', err)
+          console.error('[call] handle offer', err)
         }
       })()
       return
     }
 
-    // ICE
+    // ANSWER → pemanggil benar-benar terhubung
+    if (payload.kind === 'answer' && payload.sdp) {
+      void (async () => {
+        try {
+          if (!pc) return
+          // Terima answer pada outgoing, atau pada siapapun yang punya local offer
+          if (pc.signalingState !== 'have-local-offer' && pc.signalingState !== 'have-local-pranswer') {
+            return
+          }
+          await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp })
+          await flushCandidates()
+          set({ status: 'active' })
+        } catch (err) {
+          console.error('[call] handle answer', err)
+        }
+      })()
+      return
+    }
+
     if (payload.kind === 'candidate' && payload.candidate) {
       void (async () => {
         try {
