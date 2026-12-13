@@ -4,22 +4,12 @@ compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
-# D1 database — jalankan:
-#   wrangler d1 create nexuschat-db
-# lalu ganti database_id di bawah dengan ID hasil perintah tersebut.
 [[d1_databases]]
 binding = "DB"
 database_name = "nexuschat-db"
 database_id = "4742f5a9-da4f-42b3-80be-cb7082513cd2"
 migrations_dir = "migrations"
 
-# R2 bucket — jalankan:
-#   wrangler r2 bucket create nexuschat-files
-[[r2_buckets]]
-binding = "FILES"
-bucket_name = "nexuschat-files"
-
-# Durable Objects untuk WebSocket real-time + signaling WebRTC
 [[durable_objects.bindings]]
 name = "CHAT_ROOM"
 class_name = "ChatRoom"
@@ -36,16 +26,10 @@ new_sqlite_classes = ["ChatRoom", "Presence"]
 APP_URL = "http://localhost:5173"
 GOOGLE_REDIRECT_URI = "http://localhost:8787/api/auth/google/callback"
 
-# Secret (diisi via `wrangler secret put` atau file .dev.vars untuk lokal):
-#   JWT_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, TURN_SECRET
-
 [observability]
 enabled = true
 
 [limits]
 cpu_ms = 30000
 
-# Opsional: WebRTC TURN (disarankan untuk produksi)
-# Contoh gratis: Cloudflare Calls TURN service
 [turn]
-# Isi via secret: TURN_SECRET
