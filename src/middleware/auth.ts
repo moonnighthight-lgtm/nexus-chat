@@ -8,7 +8,11 @@ export async function authMiddleware(c: AuthContext, next: Next) {
   const header = c.req.header('Authorization')
   const cookie = c.req.header('Cookie') ?? ''
   const m = cookie.match(/nx_session=([^;]+)/)
-  const token = header?.startsWith('Bearer ') ? header.slice(7) : m?.[1]
+  // WebSocket browser tidak bisa set Authorization header → izinkan token dari query
+  const queryToken = c.req.query('token')
+  const token = header?.startsWith('Bearer ')
+    ? header.slice(7)
+    : m?.[1] ?? queryToken ?? undefined
 
   if (!token) {
     return c.json({ error: 'Tidak terautentikasi' }, 401)
