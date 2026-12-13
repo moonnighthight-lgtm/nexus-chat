@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Users, Settings, LogOut, Circle, X, Save, Loader2, Ban } from 'lucide-react'
+import { Users, Settings, LogOut, Circle, X, Save, Loader2, Ban, Camera } from 'lucide-react'
 import { useAuth } from '@/stores/auth'
 import { useChat } from '@/stores/chat'
-import { api } from '@/lib/api'
+import { api, resolveAvatarUrl } from '@/lib/api'
 import type { PublicUser } from '@/lib/types'
 import { Avatar, statusColor } from '@/pages/FriendsPanel'
 import FriendsPanel from '@/pages/FriendsPanel'
@@ -19,11 +19,13 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
 
   const [displayName, setDisplayName] = useState(me?.display_name ?? '')
   const [bio, setBio] = useState(me?.bio ?? '')
-  const [avatarUrl, setAvatarUrl] = useState(me?.avatar_url ?? '')
+  const [avatarPath, setAvatarPath] = useState(me?.avatar_url ?? '')
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Blocked list
   const [blocked, setBlocked] = useState<PublicUser[]>([])
   const [loadingBlocked, setLoadingBlocked] = useState(false)
   const [unblockingId, setUnblockingId] = useState<string | null>(null)
@@ -43,10 +45,49 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
   function openSettingsModal() {
     setDisplayName(me?.display_name ?? '')
     setBio(me?.bio ?? '')
-    setAvatarUrl(me?.avatar_url ?? '')
+    setAvatarPath(me?.avatar_url ?? '')
+    setAvatarPreview(null)
     setSaveMsg(null)
     setShowSettings(true)
     void loadBlocked()
+  }
+
+  async function onPickAvatar(file: File | undefined) {
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setSaveMsg('Pilih file gambar (JPG, PNG, WebP, GIF)')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setSaveMsg('Ukuran foto maksimal 5MB')
+      return
+    }
+
+    setUploadingAvatar(true)
+    setSaveMsg(null)
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const token = localStorage.getItem('nx_token')
+      const res = await fetch('/api/files', {
+        method: 'POST',
+        body: form,
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        credentials: 'include',
+      })
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(data.error ?? 'Upload gagal')
+      }
+      const { file: uploaded } = (await res.json()) as { file: { id: string } }
+      const path = `/api/files/${uploaded.id}`
+      setAvatarPath(path)
+      setAvatarPreview(URL.createObjectURL(file))
+    } catch (err) {
+      setSaveMsg((err as Error).message || 'Gagal mengunggah foto')
+    } finally {
+      setUploadingAvatar(false)
+    }
   }
 
   async function unblockUser(userId: string) {
@@ -72,7 +113,7 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
         json: {
           display_name: displayName.trim(),
           bio: bio.trim(),
-          avatar_url: avatarUrl.trim() || null,
+          avatar_url: avatarPath.trim() || null,
         },
       })
       if (res.user) {
@@ -102,6 +143,8 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
     setActive(conversationId)
     onCloseMobile?.()
   }
+
+  const previewSrc = avatarPreview || resolveAvatarUrl(avatarPath)
 
   return (
     <>
@@ -208,6 +251,59 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
               </div>
 
               <form onSubmit={saveProfile} className="space-y-4">
+                {/* Foto profil dari perangkat */}
+                <div className="flex flex-col items-center gap-3">
+                  <div className="relative">
+                    <div className="h-24 w-24 overflow-hidden rounded-full ring-2 ring-neon-blue/40">
+                      {previewSrc ? (
+                        <img src={previewSrc} alt="Avatar" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-neon-blue/60 to-neon-purple/60 text-2xl font-bold text-white">
+                          {(displayName || me?.display_name || '?').charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={uploadingAvatar}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="absolute -bottom-1 -right-1 rounded-full bg-neon-blue p-2 text-white shadow-lg hover:bg-neon-blue/90 disabled:opacity-60"
+                      title="Ganti foto dari perangkat"
+                    >
+                      {uploadingAvatar ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Camera className="h-4 w-4" />
+                      )}
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => {
+                        void onPickAvatar(e.target.files?.[0])
+                        e.target.value = ''
+                      }}
+                    />
+                  </div>
+                  <p className="text-center text-[11px] text-slate-500">
+                    Klik ikon kamera untuk unggah foto dari perangkat (maks 5MB)
+                  </p>
+                  {avatarPath && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAvatarPath('')
+                        setAvatarPreview(null)
+                      }}
+                      className="text-xs text-red-400 hover:underline"
+                    >
+                      Hapus foto
+                    </button>
+                  )}
+                </div>
+
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-slate-400">Nama Tampilan</label>
                   <input
@@ -231,17 +327,6 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-400">URL Foto Profil (Opsional)</label>
-                  <input
-                    className="input-glass w-full"
-                    type="url"
-                    placeholder="https://contoh.com"
-                    value={avatarUrl}
-                    onChange={(e) => setAvatarUrl(e.target.value)}
-                  />
-                </div>
-
                 <div className="rounded-xl bg-white/5 p-3">
                   <div className="text-[11px] text-slate-400">Unique ID Akun (Permanen)</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold text-neon-blue">{me?.unique_id}</div>
@@ -259,14 +344,17 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
                   >
                     Batal
                   </button>
-                  <button type="submit" disabled={saving} className="btn-neon flex items-center gap-1.5 px-5 py-2 text-xs">
+                  <button
+                    type="submit"
+                    disabled={saving || uploadingAvatar}
+                    className="btn-neon flex items-center gap-1.5 px-5 py-2 text-xs"
+                  >
                     {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                     Simpan Perubahan
                   </button>
                 </div>
               </form>
 
-              {/* ===== Daftar Diblokir ===== */}
               <div className="mt-6 border-t border-white/10 pt-5">
                 <div className="mb-3 flex items-center gap-2">
                   <Ban className="h-4 w-4 text-red-400" />
