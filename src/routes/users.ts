@@ -31,11 +31,17 @@ usersRoutes.get('/me', async (c) => {
 })
 
 usersRoutes.patch('/me', async (c) => {
-  const body = await c.req.json<{ display_name?: string; bio?: string; avatar_url?: string | null; status?: string }>()
+  const body = await c.req.json<{
+    display_name?: string
+    bio?: string
+    avatar_url?: string | null
+    status?: string
+  }>()
   const userId = c.get('userId')
 
   const sets: string[] = []
   const vals: (string | null)[] = []
+
   if (typeof body.display_name === 'string' && body.display_name.trim()) {
     sets.push('display_name = ?')
     vals.push(body.display_name.trim().slice(0, 50))
@@ -52,24 +58,38 @@ usersRoutes.patch('/me', async (c) => {
     sets.push('status = ?')
     vals.push(body.status)
   }
+
   if (!sets.length) return c.json({ error: 'Tidak ada perubahan' }, 400)
 
-  await c.env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, userId).run()
+  await c.env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`)
+    .bind(...vals, userId)
+    .run()
+
   const u = await getUser(c.env, userId)
   return c.json({ user: u ? publicUser(u) : null })
 })
 
 usersRoutes.get('/search', async (c) => {
-  const q = (c.req.query('q') ?? '').trim().toLowerCase()
-  if (q.length < 2) return c.json({ users: [] })
+  const raw = (c.req.query('q') ?? '').trim()
+  if (raw.length < 2) return c.json({ users: [] })
+
   const userId = c.get('userId')
+
+  // Normalisasi supaya bisa cari "#NX-2427" maupun "NX-2427"
+  const q = raw.toLowerCase()
+  const qWithHash = q.startsWith('#') ? q : `#${q}`
+  const qWithoutHash = q.startsWith('#') ? q.slice(1) : q
 
   const { results } = await c.env.DB.prepare(
     `SELECT id, unique_id, display_name, avatar_url, bio, status FROM users
-     WHERE id != ?1 AND (LOWER(unique_id) = ?2 OR LOWER(email) = ?2 OR LOWER(display_name) LIKE ?3)
+     WHERE id != ?1 AND (
+       LOWER(unique_id) = ?2 OR LOWER(unique_id) = ?3 OR
+       LOWER(email) = ?2 OR LOWER(email) = ?3 OR
+       LOWER(display_name) LIKE ?4
+     )
      LIMIT 20`
   )
-    .bind(userId, q, `%${q}%`)
+    .bind(userId, q, qWithHash, `%${qWithoutHash}%`)
     .all<PublicUser>()
 
   return c.json({ users: results ?? [] })
