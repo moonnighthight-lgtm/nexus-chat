@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { wsUrl } from '@/lib/api'
 import { useChat } from '@/stores/chat'
-import { useCall } from '@/stores/call'
+import { useCall, attachSocket } from '@/stores/call'
 
 /**
- * Satu WebSocket ke room conversation yang sedang aktif.
- * Saat activeId berubah, reconnect ke room baru agar broadcast DO sampai.
+ * WebSocket ke room conversation aktif.
+ * - attachSocket → signal/call WebRTC terkirim
+ * - join room saat open agar broadcast DO sampai
  */
 export function useRealtime() {
   const socketRef = useRef<WebSocket | null>(null)
@@ -26,35 +27,63 @@ export function useRealtime() {
 
       ws.onopen = () => {
         retry = 0
-        // pastikan server join room yang benar
+        attachSocket(ws)
         if (activeId) {
           ws?.send(JSON.stringify({ type: 'join', conversationId: activeId }))
         }
       }
+
       ws.onmessage = (event) => {
         try {
-          const data = JSON.parse(String(event.data)) as { type: string; [k: string]: unknown }
+          const data = JSON.parse(String(event.data)) as {
+            type: string
+            [k: string]: unknown
+          }
           if (data.type === 'pong') return
-          handleEvent(data)
+
+          // Chat events (pesan, reaksi, typing, dll.)
+          if (
+            data.type === 'message' ||
+            data.type === 'message_updated' ||
+            data.type === 'message_deleted' ||
+            data.type === 'reaction' ||
+            data.type === 'typing' ||
+            data.type === 'presence'
+          ) {
+            handleEvent(data)
+          }
+
+          // WebRTC / call
           if (data.type === 'signal' || data.type === 'call') {
             handleCall(data as never)
           }
         } catch {
-          // ignore
+          // ignore malformed
         }
       }
+
       ws.onclose = () => {
+        if (socketRef.current === ws) {
+          attachSocket(null)
+          socketRef.current = null
+        }
         if (!closed) {
           retry++
           setTimeout(connect, Math.min(1000 * 2 ** retry, 15000))
         }
+      }
+
+      ws.onerror = () => {
+        // onclose will retry
       }
     }
 
     connect()
 
     const iv = setInterval(() => {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }))
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'ping' }))
+      }
     }, 25000)
 
     return () => {
@@ -67,8 +96,15 @@ export function useRealtime() {
           // ignore
         }
       }
-      ws?.close()
-      socketRef.current = null
+      try {
+        ws?.close()
+      } catch {
+        // ignore
+      }
+      if (socketRef.current === ws) {
+        attachSocket(null)
+        socketRef.current = null
+      }
     }
   }, [activeId, handleEvent, handleCall])
 
