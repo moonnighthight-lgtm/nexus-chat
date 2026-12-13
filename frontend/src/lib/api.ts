@@ -21,11 +21,30 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
 }
 
 export function wsUrl(conversationId: string): string {
-  const base = import.meta.env.VITE_WS_URL ?? (import.meta.env.DEV ? 'ws://localhost:8787' : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`)
-  return `${base}/api/ws/${conversationId}`
+  const base =
+    import.meta.env.VITE_WS_URL ??
+    (import.meta.env.DEV
+      ? 'ws://localhost:8787'
+      : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`)
+  const token = localStorage.getItem('nx_token')
+  const q = token ? `?token=${encodeURIComponent(token)}` : ''
+  return `${base}/api/ws/${conversationId}${q}`
 }
 
 export function fileUrl(id: string): string {
   const token = localStorage.getItem('nx_token')
-  return `${API}/api/files/${id}${token ? `?token=${token}` : ''}`
+  return `${API}/api/files/${id}${token ? `?token=${encodeURIComponent(token)}` : ''}`
+}
+
+/** Resolve avatar: path /api/files/:id → URL dengan token, sisanya pakai apa adanya */
+export function resolveAvatarUrl(url: string | null | undefined): string | null {
+  if (!url) return null
+  if (url.startsWith('/api/files/')) {
+    const id = url.replace(/^\/api\/files\//, '').split('?')[0]
+    return fileUrl(id)
+  }
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    return url
+  }
+  return url
 }
