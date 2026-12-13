@@ -16,11 +16,14 @@ type ChatState = {
   conversations: Conversation[]
   activeId: string | null
   messages: Record<string, SerializedMessage[]>
-  typing: Record<string, number> // conversationId -> timestamp
+  typing: Record<string, number>
   loadConversations: () => Promise<void>
   setActive: (id: string | null) => void
   loadMessages: (conversationId: string) => Promise<void>
-  sendMessage: (conversationId: string, payload: { type?: string; content?: string; reply_to_id?: string | null; file_id?: string | null }) => Promise<void>
+  sendMessage: (
+    conversationId: string,
+    payload: { type?: string; content?: string; reply_to_id?: string | null; file_id?: string | null }
+  ) => Promise<void>
   editMessage: (messageId: string, content: string) => Promise<void>
   deleteMessage: (messageId: string) => Promise<void>
   react: (messageId: string, emoji: string) => Promise<void>
@@ -45,20 +48,71 @@ export const useChat = create<ChatState>((set, get) => ({
   },
 
   async loadMessages(conversationId) {
-    const data = await api<{ messages: SerializedMessage[] }>(`/api/chat/conversations/${conversationId}/messages`)
+    const data = await api<{ messages: SerializedMessage[] }>(
+      `/api/chat/conversations/${conversationId}/messages`
+    )
     set((s) => ({ messages: { ...s.messages, [conversationId]: data.messages } }))
   },
 
   async sendMessage(conversationId, payload) {
-    await api(`/api/chat/conversations/${conversationId}/messages`, { method: 'POST', json: payload })
+    const res = await api<{ message: SerializedMessage }>(
+      `/api/chat/conversations/${conversationId}/messages`,
+      { method: 'POST', json: payload }
+    )
+    // Instant untuk pengirim (optimistic dari response API)
+    if (res.message) {
+      const list = get().messages[conversationId] ?? []
+      if (!list.some((m) => m.id === res.message.id)) {
+        set((s) => ({
+          messages: {
+            ...s.messages,
+            [conversationId]: [...(s.messages[conversationId] ?? []), res.message],
+          },
+        }))
+      }
+      void get().loadConversations()
+    }
   },
 
   async editMessage(messageId, content) {
-    await api(`/api/chat/messages/${messageId}`, { method: 'PATCH', json: { content } })
+    const res = await api<{ message: SerializedMessage }>(`/api/chat/messages/${messageId}`, {
+      method: 'PATCH',
+      json: { content },
+    })
+    if (res.message) {
+      const convId = res.message.conversationId
+      const list = get().messages[convId] ?? []
+      set((s) => ({
+        messages: {
+          ...s.messages,
+          [convId]: list.map((m) => (m.id === res.message.id ? res.message : m)),
+        },
+      }))
+    }
   },
 
   async deleteMessage(messageId) {
+    // cari conversationId dari state lokal dulu
+    const state = get()
+    let convId: string | null = null
+    for (const [cid, list] of Object.entries(state.messages)) {
+      if (list.some((m) => m.id === messageId)) {
+        convId = cid
+        break
+      }
+    }
     await api(`/api/chat/messages/${messageId}`, { method: 'DELETE' })
+    if (convId) {
+      const list = get().messages[convId] ?? []
+      set((s) => ({
+        messages: {
+          ...s.messages,
+          [convId!]: list.map((m) =>
+            m.id === messageId ? { ...m, deletedAt: Date.now() / 1000, content: '' } : m
+          ),
+        },
+      }))
+    }
   },
 
   async react(messageId, emoji) {
@@ -66,7 +120,9 @@ export const useChat = create<ChatState>((set, get) => ({
   },
 
   async markRead(conversationId) {
-    await api(`/api/chat/conversations/${conversationId}/read`, { method: 'POST' }).catch(() => undefined)
+    await api(`/api/chat/conversations/${conversationId}/read`, { method: 'POST' }).catch(
+      () => undefined
+    )
   },
 
   setTyping(conversationId) {
@@ -79,9 +135,10 @@ export const useChat = create<ChatState>((set, get) => ({
       const msg = data.message as SerializedMessage
       const list = state.messages[msg.conversationId] ?? []
       if (!list.some((m) => m.id === msg.id)) {
-        set((s) => ({ messages: { ...s.messages, [msg.conversationId]: [...list, msg] } }))
+        set((s) => ({
+          messages: { ...s.messages, [msg.conversationId]: [...list, msg] },
+        }))
       }
-      // refresh sidebar (last message + unread)
       void state.loadConversations()
     }
     if (data.type === 'message_updated' && data.message) {
@@ -95,23 +152,34 @@ export const useChat = create<ChatState>((set, get) => ({
       }))
     }
     if (data.type === 'message_deleted') {
-      const { conversationId, messageId } = data as unknown as { conversationId: string; messageId: string }
-      const list = state.messages[conversationId] ?? []
-      set((s) => ({
-        messages: {
-          ...s.messages,
-          [conversationId]: list.map((m) => (m.id === messageId ? { ...m, deletedAt: Date.now() / 1000, content: '' } : m)),
-        },
-      }))
-    }
-    if (data.type === 'reaction') {
-      const { conversationId, messageId, emojis } = data as unknown as { conversationId: string; messageId: string; emojis: string[] }
+      const { conversationId, messageId } = data as unknown as {
+        conversationId: string
+        messageId: string
+      }
       const list = state.messages[conversationId] ?? []
       set((s) => ({
         messages: {
           ...s.messages,
           [conversationId]: list.map((m) =>
-            m.id === messageId ? { ...m, reactions: emojis.map((e) => ({ emoji: e, users: [] })) } : m
+            m.id === messageId ? { ...m, deletedAt: Date.now() / 1000, content: '' } : m
+          ),
+        },
+      }))
+    }
+    if (data.type === 'reaction') {
+      const { conversationId, messageId, emojis } = data as unknown as {
+        conversationId: string
+        messageId: string
+        emojis: string[]
+      }
+      const list = state.messages[conversationId] ?? []
+      set((s) => ({
+        messages: {
+          ...s.messages,
+          [conversationId]: list.map((m) =>
+            m.id === messageId
+              ? { ...m, reactions: emojis.map((e) => ({ emoji: e, users: [] })) }
+              : m
           ),
         },
       }))
