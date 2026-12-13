@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Users, Settings, LogOut, Circle, X, Save, Loader2 } from 'lucide-react'
+import { Users, Settings, LogOut, Circle, X, Save, Loader2, Ban } from 'lucide-react'
 import { useAuth } from '@/stores/auth'
 import { useChat } from '@/stores/chat'
 import { api } from '@/lib/api'
+import type { PublicUser } from '@/lib/types'
 import { Avatar, statusColor } from '@/pages/FriendsPanel'
 import FriendsPanel from '@/pages/FriendsPanel'
 import ServersPanel from '@/pages/ServersPanel'
@@ -22,12 +23,42 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState<string | null>(null)
 
+  // Blocked list
+  const [blocked, setBlocked] = useState<PublicUser[]>([])
+  const [loadingBlocked, setLoadingBlocked] = useState(false)
+  const [unblockingId, setUnblockingId] = useState<string | null>(null)
+
+  const loadBlocked = useCallback(async () => {
+    setLoadingBlocked(true)
+    try {
+      const data = await api<{ blocked: PublicUser[] }>('/api/friends/blocked')
+      setBlocked(data.blocked ?? [])
+    } catch {
+      setBlocked([])
+    } finally {
+      setLoadingBlocked(false)
+    }
+  }, [])
+
   function openSettingsModal() {
     setDisplayName(me?.display_name ?? '')
     setBio(me?.bio ?? '')
     setAvatarUrl(me?.avatar_url ?? '')
     setSaveMsg(null)
     setShowSettings(true)
+    void loadBlocked()
+  }
+
+  async function unblockUser(userId: string) {
+    setUnblockingId(userId)
+    try {
+      await api(`/api/friends/${userId}/unblock`, { method: 'POST' })
+      setBlocked((prev) => prev.filter((u) => u.id !== userId))
+    } catch {
+      // silent
+    } finally {
+      setUnblockingId(null)
+    }
   }
 
   async function saveProfile(e: React.FormEvent) {
@@ -163,7 +194,7 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="glass-strong w-full max-w-md rounded-3xl border border-white/15 p-6 shadow-glass"
+              className="glass-strong max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/15 p-6 shadow-glass"
             >
               <div className="mb-5 flex items-center justify-between">
                 <h3 className="font-display text-lg font-bold text-white">Pengaturan Profil</h3>
@@ -234,6 +265,49 @@ export default function ProfileSidebar({ onCloseMobile }: { onCloseMobile?: () =
                   </button>
                 </div>
               </form>
+
+              {/* ===== Daftar Diblokir ===== */}
+              <div className="mt-6 border-t border-white/10 pt-5">
+                <div className="mb-3 flex items-center gap-2">
+                  <Ban className="h-4 w-4 text-red-400" />
+                  <h4 className="text-sm font-semibold text-white">Pengguna Diblokir</h4>
+                </div>
+
+                {loadingBlocked ? (
+                  <div className="flex justify-center py-4">
+                    <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+                  </div>
+                ) : blocked.length === 0 ? (
+                  <p className="py-3 text-center text-xs text-slate-500">Belum ada pengguna yang diblokir.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {blocked.map((u) => (
+                      <div
+                        key={u.id}
+                        className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3"
+                      >
+                        <Avatar user={u} size={36} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium text-white">{u.display_name}</div>
+                          <div className="text-xs text-slate-400">{u.unique_id}</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={unblockingId === u.id}
+                          onClick={() => void unblockUser(u.id)}
+                          className="rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-400 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                        >
+                          {unblockingId === u.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            'Buka Blokir'
+                          )}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </motion.div>
           </motion.div>
         )}
