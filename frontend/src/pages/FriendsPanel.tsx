@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { UserPlus, Search, Check, X, Ban, Copy, CheckCheck, MessageSquare, Loader2 } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -17,26 +17,36 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   function showToast(type: 'ok' | 'err', text: string) {
     setToast({ type, text })
     setTimeout(() => setToast(null), 3000)
   }
 
-  async function load() {
+  const load = useCallback(async (silent = false) => {
     try {
       const data = await api<{ friends: FriendWithMeta[] }>('/api/friends')
       setFriends(data.friends)
     } catch (err) {
-      showToast('err', (err as Error).message || 'Gagal memuat daftar teman')
+      if (!silent) {
+        showToast('err', (err as Error).message || 'Gagal memuat daftar teman')
+      }
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
-  }
+  }, [])
 
+  // Load pertama + auto-polling setiap 8 detik
   useEffect(() => {
     void load()
-  }, [])
+    pollRef.current = setInterval(() => {
+      void load(true)
+    }, 8000)
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current)
+    }
+  }, [load])
 
   useEffect(() => {
     if (query.trim().length < 2) {
