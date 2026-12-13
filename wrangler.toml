@@ -10,7 +10,7 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "nexuschat-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "4742f5a9-da4f-42b3-80be-cb7082513cd2"
 migrations_dir = "migrations"
 
 # R2 bucket — jalankan:
