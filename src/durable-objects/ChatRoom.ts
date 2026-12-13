@@ -2,8 +2,9 @@ import type { WSInbound } from '../types'
 
 /**
  * ChatRoom Durable Object
- * - WebSocket real-time per conversation
- * - Broadcast pesan, typing, reaksi, signaling WebRTC
+ * - WebSocket per conversation
+ * - Broadcast pesan, typing, signal WebRTC
+ * - Signal/call TIDAK di-echo ke pengirim (cegah self-connect)
  */
 export class ChatRoom implements DurableObject {
   private rooms = new Map<string, Set<WebSocket>>()
@@ -23,8 +24,10 @@ export class ChatRoom implements DurableObject {
       const body = (await request.json()) as Record<string, unknown>
       const convId =
         (body.conversationId as string | undefined) ??
-        ((body.message as { conversationId?: string } | undefined)?.conversationId as string | undefined)
-      if (convId) this.broadcast(convId, JSON.stringify(body))
+        ((body.message as { conversationId?: string } | undefined)?.conversationId as
+          | string
+          | undefined)
+      if (convId) this.broadcast(convId, JSON.stringify(body), null)
       return new Response('ok')
     }
 
@@ -37,7 +40,8 @@ export class ChatRoom implements DurableObject {
 
     ws.addEventListener('message', (event) => {
       try {
-        const data = JSON.parse(String(event.data)) as WSInbound
+        const data = JSON.parse(String(event.data)) as WSInbound & { conversationId?: string }
+
         switch (data.type) {
           case 'join':
             this.join(data.conversationId, ws)
@@ -45,16 +49,37 @@ export class ChatRoom implements DurableObject {
           case 'leave':
             this.leave(data.conversationId, ws)
             break
-          case 'signal':
+          case 'typing':
             this.broadcast(
               data.conversationId,
-              JSON.stringify({ type: 'signal', conversationId: data.conversationId, payload: data.payload })
+              JSON.stringify({
+                type: 'typing',
+                conversationId: data.conversationId,
+              }),
+              ws
+            )
+            break
+          case 'signal':
+            // jangan echo ke pengirim
+            this.broadcast(
+              data.conversationId,
+              JSON.stringify({
+                type: 'signal',
+                conversationId: data.conversationId,
+                payload: data.payload,
+              }),
+              ws
             )
             break
           case 'call':
             this.broadcast(
               data.conversationId,
-              JSON.stringify({ type: 'call', conversationId: data.conversationId, call: data.call })
+              JSON.stringify({
+                type: 'call',
+                conversationId: data.conversationId,
+                call: data.call,
+              }),
+              ws
             )
             break
           case 'ping':
@@ -64,7 +89,7 @@ export class ChatRoom implements DurableObject {
             break
         }
       } catch {
-        // ignore malformed messages
+        // ignore
       }
     })
 
@@ -86,9 +111,17 @@ export class ChatRoom implements DurableObject {
     this.rooms.get(convId)?.delete(ws)
   }
 
-  private broadcast(convId: string, raw: string) {
+  /** exclude = socket pengirim (null = kirim ke semua, untuk HTTP broadcast) */
+  private broadcast(convId: string, raw: string, exclude: WebSocket | null) {
     for (const client of this.rooms.get(convId) ?? []) {
-      if (client.readyState === WebSocket.READY_STATE_OPEN) client.send(raw)
+      if (exclude && client === exclude) continue
+      if (client.readyState === WebSocket.READY_STATE_OPEN) {
+        try {
+          client.send(raw)
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 }
