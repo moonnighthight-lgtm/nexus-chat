@@ -1,4 +1,4 @@
-name = "nexuschat"
+name = "nexus-chat"
 main = "src/index.ts"
 compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
@@ -28,8 +28,3 @@ GOOGLE_REDIRECT_URI = "http://localhost:8787/api/auth/google/callback"
 
 [observability]
 enabled = true
-
-[limits]
-cpu_ms = 30000
-
-[turn]
