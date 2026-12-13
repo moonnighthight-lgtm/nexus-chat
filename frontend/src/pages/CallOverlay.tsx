@@ -1,6 +1,15 @@
 import { useRef, useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Mic, MicOff, Video, VideoOff, PhoneOff, Phone, MonitorUp, Loader2 } from 'lucide-react'
+import {
+  Mic,
+  MicOff,
+  Video,
+  VideoOff,
+  PhoneOff,
+  Phone,
+  MonitorUp,
+  Loader2,
+} from 'lucide-react'
 import { useCall } from '@/stores/call'
 
 export default function CallOverlay() {
@@ -22,21 +31,25 @@ export default function CallOverlay() {
   } = useCall()
 
   const localRef = useRef<HTMLVideoElement>(null)
-  const remoteRef = useRef<HTMLVideoElement>(null)
+  const remoteVideoRef = useRef<HTMLVideoElement>(null)
   const remoteAudioRef = useRef<HTMLAudioElement>(null)
   const [elapsed, setElapsed] = useState(0)
 
+  // Local preview
   useEffect(() => {
     const el = localRef.current
     if (!el) return
     el.srcObject = localStream
     el.muted = true
+    el.volume = 0
     if (localStream) void el.play().catch(() => undefined)
   }, [localStream])
 
+  // Remote: video + audio terpisah (audio selalu di-play)
   useEffect(() => {
-    const v = remoteRef.current
+    const v = remoteVideoRef.current
     const a = remoteAudioRef.current
+
     if (v) {
       v.srcObject = peerStream
       v.muted = false
@@ -45,9 +58,17 @@ export default function CallOverlay() {
     if (a) {
       a.srcObject = peerStream
       a.muted = false
+      a.volume = 1
       if (peerStream) void a.play().catch(() => undefined)
     }
   }, [peerStream])
+
+  // Paksa play lagi saat status active (gesture user sudah lewat via Angkat)
+  useEffect(() => {
+    if (status !== 'active' && status !== 'connecting') return
+    void remoteVideoRef.current?.play().catch(() => undefined)
+    void remoteAudioRef.current?.play().catch(() => undefined)
+  }, [status, peerStream])
 
   useEffect(() => {
     if (status !== 'active') {
@@ -59,6 +80,7 @@ export default function CallOverlay() {
     return () => clearInterval(iv)
   }, [status])
 
+  // Nada dering incoming
   useEffect(() => {
     if (status !== 'ringing' || direction !== 'incoming') return
     let ctx: AudioContext | null = null
@@ -99,16 +121,9 @@ export default function CallOverlay() {
   const mm = String(Math.floor(elapsed / 60)).padStart(2, '0')
   const ss = String(elapsed % 60).padStart(2, '0')
   const title = video ? 'Video Call' : 'Voice Call'
-
-  /**
-   * Ring UI HANYA:
-   * - incoming + ringing (belum angkat)
-   * - outgoing + ringing (belum ada accept dari lawan)
-   *
-   * Setelah accept / connecting / active → UI media (bukan “Memanggil…” terus)
-   */
   const showRingUI = status === 'ringing'
   const showMediaUI = status === 'connecting' || status === 'active'
+  const remoteHasVideo = !!peerStream?.getVideoTracks().some((t) => t.readyState === 'live')
 
   return (
     <AnimatePresence>
@@ -118,6 +133,7 @@ export default function CallOverlay() {
         exit={{ opacity: 0 }}
         className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 backdrop-blur-md"
       >
+        {/* Audio remote wajib ada (mic lawan) */}
         <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
         {showRingUI && (
@@ -137,7 +153,6 @@ export default function CallOverlay() {
             <p className="mt-2 text-sm text-slate-400">
               {direction === 'incoming' ? 'Panggilan masuk' : 'Memanggil...'}
             </p>
-
             <div className="mt-8 flex items-center justify-center gap-4">
               {direction === 'incoming' ? (
                 <>
@@ -175,12 +190,12 @@ export default function CallOverlay() {
         {showMediaUI && (
           <>
             <div className="relative w-full max-w-5xl flex-1 p-4">
-              {video || (peerStream && peerStream.getVideoTracks().length > 0) ? (
+              {video || remoteHasVideo || screenSharing ? (
                 <video
-                  ref={remoteRef}
+                  ref={remoteVideoRef}
                   autoPlay
                   playsInline
-                  className="h-full min-h-[50vh] w-full rounded-2xl bg-zinc-900 object-cover"
+                  className="h-full min-h-[50vh] w-full rounded-2xl bg-zinc-900 object-contain"
                 />
               ) : (
                 <div className="flex h-full min-h-[50vh] w-full flex-col items-center justify-center rounded-2xl bg-zinc-900">
@@ -206,7 +221,7 @@ export default function CallOverlay() {
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <p className="flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm text-slate-200">
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Menyambungkan media...
+                    Menyambungkan audio & video...
                   </p>
                 </div>
               )}
@@ -217,12 +232,12 @@ export default function CallOverlay() {
                 playsInline
                 muted
                 className={`absolute bottom-6 right-6 h-28 w-40 rounded-xl border border-white/20 bg-zinc-800 object-cover shadow-glass sm:h-36 sm:w-52 ${
-                  camOff ? 'opacity-30' : ''
+                  camOff && !screenSharing ? 'opacity-30' : ''
                 }`}
               />
 
               {screenSharing && (
-                <div className="absolute left-6 top-6 rounded-full bg-neon-blue/25 px-3 py-1 text-xs font-semibold text-neon-blue">
+                <div className="absolute left-6 top-6 rounded-full bg-neon-blue/30 px-3 py-1.5 text-xs font-semibold text-neon-blue">
                   Membagikan layar
                 </div>
               )}
@@ -240,7 +255,7 @@ export default function CallOverlay() {
                 className={`rounded-full p-4 transition ${
                   micMuted ? 'bg-red-500 text-white' : 'glass text-white hover:bg-white/15'
                 }`}
-                title="Mute"
+                title="Mute mikrofon"
               >
                 {micMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
               </button>
@@ -248,11 +263,11 @@ export default function CallOverlay() {
                 type="button"
                 onClick={() => void toggleCam()}
                 className={`rounded-full p-4 transition ${
-                  camOff ? 'bg-red-500 text-white' : 'glass text-white hover:bg-white/15'
+                  camOff && !screenSharing ? 'bg-red-500 text-white' : 'glass text-white hover:bg-white/15'
                 }`}
                 title="Kamera"
               >
-                {camOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
+                {camOff && !screenSharing ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
               </button>
               <button
                 type="button"
@@ -260,7 +275,7 @@ export default function CallOverlay() {
                 className={`rounded-full p-4 transition ${
                   screenSharing ? 'bg-neon-blue text-white' : 'glass text-white hover:bg-white/15'
                 }`}
-                title="Bagikan layar"
+                title="Bagikan layar (screen share)"
               >
                 <MonitorUp className="h-5 w-5" />
               </button>
