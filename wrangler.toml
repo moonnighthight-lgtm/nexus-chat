@@ -4,6 +4,11 @@ compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
+[assets]
+directory = "./frontend/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "nexuschat-db"
@@ -23,8 +28,8 @@ tag = "v1"
 new_sqlite_classes = ["ChatRoom", "Presence"]
 
 [vars]
-APP_URL = "http://localhost:5173"
-GOOGLE_REDIRECT_URI = "http://localhost:8787/api/auth/google/callback"
+APP_URL = "https://nexus-chat.moonnighthight.workers.dev"
+GOOGLE_REDIRECT_URI = "https://workers.dev"
 
 [observability]
 enabled = true
