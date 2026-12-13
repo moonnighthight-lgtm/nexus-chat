@@ -18,7 +18,7 @@ export { ChatRoom, Presence }
 const app = new Hono<{ Bindings: Env }>()
 
 // CORS ketat — hanya APP_URL yang diizinkan
-app.use('*', async (c, next) => {
+app.use('/api/*', async (c, next) => {
   const corsMw = cors({
     origin: [c.env.APP_URL],
     allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
@@ -29,9 +29,7 @@ app.use('*', async (c, next) => {
   return corsMw(c, next)
 })
 
-app.use('*', logger())
-
-app.get('/', (c) => c.json({ name: 'NexusChat API', version: '1.0.0' }))
+app.use('/api/*', logger())
 
 // Auth tanpa login
 app.route('/api/auth', authRoutes)
@@ -68,7 +66,13 @@ app.get('/api/ws/:conversationId', async (c) => {
   return stub.fetch(url.toString(), c.req.raw)
 })
 
-app.notFound((c) => c.json({ error: 'Not found' }, 404))
+app.notFound((c) => {
+  if (c.req.path.startsWith('/api/')) {
+    return c.json({ error: 'Not found' }, 404)
+  }
+  return c.env.ASSETS.fetch(c.req.raw)
+})
+
 app.onError((err, c) => {
   console.error('Unhandled error:', err)
   return c.json({ error: 'Terjadi kesalahan internal' }, 500)
