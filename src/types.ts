@@ -1,5 +1,6 @@
 export type Env = {
   DB: D1Database;
+  ASSETS: Fetcher;
   FILES: R2Bucket;
   CHAT_ROOM: DurableObjectNamespace;
   PRESENCE: DurableObjectNamespace;
