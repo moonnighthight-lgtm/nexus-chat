@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Mic, MicOff, Video, VideoOff, PhoneOff, Phone, MonitorUp } from 'lucide-react'
+import { Mic, MicOff, Video, VideoOff, PhoneOff, Phone, MonitorUp, Loader2 } from 'lucide-react'
 import { useCall } from '@/stores/call'
 
 export default function CallOverlay() {
@@ -27,23 +27,25 @@ export default function CallOverlay() {
   const [elapsed, setElapsed] = useState(0)
 
   useEffect(() => {
-    if (localRef.current) {
-      localRef.current.srcObject = localStream
-      if (localStream) void localRef.current.play().catch(() => undefined)
-    }
+    const el = localRef.current
+    if (!el) return
+    el.srcObject = localStream
+    el.muted = true
+    if (localStream) void el.play().catch(() => undefined)
   }, [localStream])
 
   useEffect(() => {
-    if (remoteRef.current) {
-      remoteRef.current.srcObject = peerStream
-      // penting: jangan muted — audio ikut di elemen video
-      remoteRef.current.muted = false
-      if (peerStream) void remoteRef.current.play().catch(() => undefined)
+    const v = remoteRef.current
+    const a = remoteAudioRef.current
+    if (v) {
+      v.srcObject = peerStream
+      v.muted = false
+      if (peerStream) void v.play().catch(() => undefined)
     }
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = peerStream
-      remoteAudioRef.current.muted = false
-      if (peerStream) void remoteAudioRef.current.play().catch(() => undefined)
+    if (a) {
+      a.srcObject = peerStream
+      a.muted = false
+      if (peerStream) void a.play().catch(() => undefined)
     }
   }, [peerStream])
 
@@ -57,7 +59,6 @@ export default function CallOverlay() {
     return () => clearInterval(iv)
   }, [status])
 
-  // Nada dering incoming saja
   useEffect(() => {
     if (status !== 'ringing' || direction !== 'incoming') return
     let ctx: AudioContext | null = null
@@ -99,11 +100,15 @@ export default function CallOverlay() {
   const ss = String(elapsed % 60).padStart(2, '0')
   const title = video ? 'Video Call' : 'Voice Call'
 
-  // UI dering: incoming selalu; outgoing selama belum active
-  const showRingUI =
-    status === 'ringing' || (direction === 'outgoing' && status === 'connecting' && !peerStream)
-
-  const showMediaUI = status === 'active' || (status === 'connecting' && direction === 'incoming')
+  /**
+   * Ring UI HANYA:
+   * - incoming + ringing (belum angkat)
+   * - outgoing + ringing (belum ada accept dari lawan)
+   *
+   * Setelah accept / connecting / active → UI media (bukan “Memanggil…” terus)
+   */
+  const showRingUI = status === 'ringing'
+  const showMediaUI = status === 'connecting' || status === 'active'
 
   return (
     <AnimatePresence>
@@ -113,7 +118,6 @@ export default function CallOverlay() {
         exit={{ opacity: 0 }}
         className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 backdrop-blur-md"
       >
-        {/* Cadangan audio (voice call / autoplay policy) */}
         <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
         {showRingUI && (
@@ -131,15 +135,11 @@ export default function CallOverlay() {
             </motion.div>
             <h2 className="text-xl font-bold text-white">{title}</h2>
             <p className="mt-2 text-sm text-slate-400">
-              {direction === 'incoming'
-                ? 'Panggilan masuk — angkat atau tolak'
-                : status === 'connecting'
-                  ? 'Menghubungkan...'
-                  : 'Memanggil...'}
+              {direction === 'incoming' ? 'Panggilan masuk' : 'Memanggil...'}
             </p>
 
             <div className="mt-8 flex items-center justify-center gap-4">
-              {direction === 'incoming' && status === 'ringing' ? (
+              {direction === 'incoming' ? (
                 <>
                   <button
                     type="button"
@@ -172,7 +172,7 @@ export default function CallOverlay() {
           </motion.div>
         )}
 
-        {showMediaUI && !showRingUI && (
+        {showMediaUI && (
           <>
             <div className="relative w-full max-w-5xl flex-1 p-4">
               {video || (peerStream && peerStream.getVideoTracks().length > 0) ? (
@@ -185,19 +185,28 @@ export default function CallOverlay() {
               ) : (
                 <div className="flex h-full min-h-[50vh] w-full flex-col items-center justify-center rounded-2xl bg-zinc-900">
                   <div className="mb-4 flex h-28 w-28 items-center justify-center rounded-full bg-gradient-to-br from-neon-blue/40 to-neon-purple/40">
-                    <Phone className="h-12 w-12 text-white/80" />
+                    {status === 'connecting' ? (
+                      <Loader2 className="h-12 w-12 animate-spin text-white/80" />
+                    ) : (
+                      <Phone className="h-12 w-12 text-white/80" />
+                    )}
                   </div>
-                  <p className="text-lg font-semibold text-white">Panggilan suara</p>
-                  <p className="mt-1 font-mono text-sm text-slate-400">
-                    {status === 'active' ? `${mm}:${ss}` : 'Menghubungkan...'}
+                  <p className="text-lg font-semibold text-white">
+                    {status === 'connecting' ? 'Menghubungkan...' : 'Panggilan suara'}
                   </p>
+                  {status === 'active' && (
+                    <p className="mt-1 font-mono text-sm text-slate-400">
+                      {mm}:{ss}
+                    </p>
+                  )}
                 </div>
               )}
 
-              {!peerStream && (
+              {status === 'connecting' && !peerStream && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <p className="rounded-full bg-black/50 px-4 py-2 text-sm text-slate-300">
-                    Menunggu media lawan...
+                  <p className="flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm text-slate-200">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Menyambungkan media...
                   </p>
                 </div>
               )}
@@ -231,6 +240,7 @@ export default function CallOverlay() {
                 className={`rounded-full p-4 transition ${
                   micMuted ? 'bg-red-500 text-white' : 'glass text-white hover:bg-white/15'
                 }`}
+                title="Mute"
               >
                 {micMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
               </button>
@@ -240,6 +250,7 @@ export default function CallOverlay() {
                 className={`rounded-full p-4 transition ${
                   camOff ? 'bg-red-500 text-white' : 'glass text-white hover:bg-white/15'
                 }`}
+                title="Kamera"
               >
                 {camOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
               </button>
@@ -249,6 +260,7 @@ export default function CallOverlay() {
                 className={`rounded-full p-4 transition ${
                   screenSharing ? 'bg-neon-blue text-white' : 'glass text-white hover:bg-white/15'
                 }`}
+                title="Bagikan layar"
               >
                 <MonitorUp className="h-5 w-5" />
               </button>
@@ -256,6 +268,7 @@ export default function CallOverlay() {
                 type="button"
                 onClick={() => end()}
                 className="rounded-full bg-red-500 p-4 text-white shadow-lg hover:brightness-110"
+                title="Akhiri"
               >
                 <PhoneOff className="h-5 w-5" />
               </button>
