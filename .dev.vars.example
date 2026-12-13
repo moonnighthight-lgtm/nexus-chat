@@ -1,0 +1,16 @@
+# Salin file ini menjadi .dev.vars lalu isi nilainya.
+# File .dev.vars TIDAK boleh di-commit ke git.
+
+# Secret untuk menandatangani session JWT (acak, panjang)
+JWT_SECRET=ganti-dengan-string-acak-panjang
+
+# Google OAuth (https://console.cloud.google.com/apis/credentials)
+# Redirect URI untuk lokal: http://localhost:8787/api/auth/google/callback
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
+# Opsional: secret TURN untuk WebRTC (misal Cloudflare Calls TURN)
+TURN_SECRET=
+
+# URL frontend (dipakai untuk redirect setelah login)
+APP_URL=http://localhost:5173

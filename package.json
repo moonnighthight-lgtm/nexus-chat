@@ -1,0 +1,26 @@
+{
+  "name": "nexuschat-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "dev:fe": "npm --prefix frontend run dev",
+    "build:fe": "npm --prefix frontend run build",
+    "deploy": "npm --prefix frontend run build && wrangler deploy",
+    "db:migrate": "wrangler d1 execute nexuschat-db --local --file=./schema.sql",
+    "db:migrate:remote": "wrangler d1 execute nexuschat-db --remote --file=./schema.sql",
+    "types": "wrangler types",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241127.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^5.6.3",
+    "wrangler": "^3.90.0"
+  },
+  "dependencies": {
+    "hono": "^4.6.10",
+    "jose": "^6.3.1"
+  }
+}
