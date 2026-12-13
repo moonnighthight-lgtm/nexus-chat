@@ -58,12 +58,11 @@ export default function MainApp() {
               className="h-full w-72"
               onClick={(e) => e.stopPropagation()}
             >
-              <ProfileSidebar />
+              <ProfileSidebar onCloseMobile={() => setMobileSidebar(false)} />
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
-
       {/* Conversation list */}
       <div className="glass-strong flex w-full flex-col border-r border-white/10 sm:w-80 lg:w-96">
         <div className="flex items-center gap-3 border-b border-white/10 p-4">
