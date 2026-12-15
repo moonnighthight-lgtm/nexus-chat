@@ -6,16 +6,19 @@
   html {
     color-scheme: dark;
   }
+
   body {
-    @apply bg-bg text-slate-200 antialiased;
-    font-feature-settings: 'cv02', 'cv03', 'cv04';
+    @apply bg-bg text-text-primary antialiased;
+    font-feature-settings: "ss01", "ss02", "cv11";
   }
+
   ::selection {
-    @apply bg-neon-blue/40 text-white;
+    @apply bg-neon-blue/30 text-white;
   }
+
   ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 5px;
+    height: 5px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
@@ -29,62 +32,92 @@
 }
 
 @layer components {
+  /* Surface */
   .glass {
-    @apply border border-white/10 bg-white/5 backdrop-blur-xl;
+    @apply border border-white/[0.08] bg-white/[0.04] backdrop-blur-xl;
   }
+
   .glass-strong {
-    @apply border border-white/10 bg-[#0b1020]/80 backdrop-blur-2xl;
+    @apply border border-white/[0.1] bg-[#13141A]/90 backdrop-blur-2xl;
   }
+
+  /* Text */
   .neon-text {
     @apply bg-gradient-to-r from-neon-blue to-neon-purple bg-clip-text text-transparent;
   }
+
   .neon-border {
-    @apply border border-neon-blue/40 shadow-neon-sm;
+    @apply border border-neon-blue/30 shadow-neon-sm;
   }
+
+  /* Buttons */
   .btn-neon {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-neon-blue to-neon-purple px-4 py-2.5
-      font-semibold text-white shadow-neon-sm transition-all duration-200
-      hover:shadow-neon-md hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl
+      bg-gradient-to-r from-[#D4A373] to-[#BA8757]
+      px-4 py-2.5 font-semibold text-[#0C0D10]
+      shadow-neon-sm transition-all duration-200
+      hover:brightness-110 hover:shadow-neon-md
+      active:scale-[0.98]
+      disabled:cursor-not-allowed disabled:opacity-50;
   }
+
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm text-slate-300
-      transition-colors duration-200 hover:bg-white/10 hover:text-white;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl
+      px-3 py-2 text-sm text-text-secondary
+      transition-colors duration-200
+      hover:bg-white/8 hover:text-text-primary;
   }
+
+  /* Input */
   .input-glass {
-    @apply w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder-slate-500
-      outline-none transition-all duration-200 focus:border-neon-blue/60 focus:ring-2 focus:ring-neon-blue/20;
+    @apply w-full rounded-xl border border-white/10
+      bg-white/[0.04] px-4 py-2.5 text-sm text-text-primary
+      placeholder:text-text-muted
+      outline-none transition-all duration-200
+      focus:border-neon-blue/50 focus:ring-2 focus:ring-neon-blue/15;
   }
+
+  /* Skeleton */
   .skeleton {
-    @apply animate-pulse rounded-lg bg-white/10;
+    @apply animate-pulse rounded-lg bg-white/8;
+  }
+
+  /* Editorial title helper */
+  .editorial-title {
+    @apply font-display italic tracking-tight;
   }
 }
 
+/* Ambient background */
 .aurora-bg {
   position: fixed;
   inset: 0;
   z-index: -1;
   overflow: hidden;
-  background: #060913;
+  background: #0C0D10;
 }
+
 .aurora-bg::before,
 .aurora-bg::after {
-  content: '';
+  content: "";
   position: absolute;
-  width: 60vw;
-  height: 60vw;
+  width: 55vw;
+  height: 55vw;
   border-radius: 9999px;
-  filter: blur(140px);
-  opacity: 0.22;
-  animation: float 9s ease-in-out infinite;
+  filter: blur(130px);
+  opacity: 0.18;
+  animation: float 11s ease-in-out infinite;
 }
+
 .aurora-bg::before {
-  top: -20%;
-  left: -10%;
-  background: radial-gradient(circle, #38bdf8, transparent 65%);
+  top: -18%;
+  left: -12%;
+  background: radial-gradient(circle, rgba(212, 163, 115, 0.45), transparent 70%);
 }
+
 .aurora-bg::after {
-  bottom: -25%;
+  bottom: -22%;
   right: -10%;
-  background: radial-gradient(circle, #a855f7, transparent 65%);
-  animation-delay: -4.5s;
+  background: radial-gradient(circle, rgba(167, 139, 250, 0.35), transparent 70%);
+  animation-delay: -5.5s;
 }
