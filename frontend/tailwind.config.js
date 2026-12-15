@@ -4,34 +4,46 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        display: ['Space Grotesk', 'Inter', 'sans-serif'],
+        sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
+        display: ['"Instrument Serif"', 'Georgia', 'serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
       colors: {
         bg: {
-          DEFAULT: '#060913',
-          soft: '#0b1020',
-          card: '#101830',
+          DEFAULT: '#0C0D10',
+          soft: '#13141A',
+          card: '#1A1C24',
+          elevated: '#20222C',
         },
         neon: {
-          blue: '#38bdf8',
-          purple: '#a855f7',
-          glow: '#22d3ee',
+          blue: '#D4A373',      // warm gold (Obsidian accent)
+          purple: '#A78BFA',    // soft violet
+          glow: '#52B788',      // jade
+        },
+        text: {
+          primary: '#F4F1EA',
+          secondary: '#A9A49B',
+          muted: '#726E67',
         },
       },
       boxShadow: {
-        'neon-sm': '0 0 10px rgba(56,189,248,0.35)',
-        'neon-md': '0 0 24px rgba(56,189,248,0.30), 0 0 60px rgba(168,85,247,0.15)',
-        glass: '0 8px 32px rgba(0,0,0,0.45)',
+        'neon-sm': '0 0 12px rgba(212, 163, 115, 0.25)',
+        'neon-md': '0 0 28px rgba(212, 163, 115, 0.22), 0 0 60px rgba(167, 139, 250, 0.12)',
+        glass: '0 8px 32px rgba(0, 0, 0, 0.45)',
+        soft: '0 4px 24px rgba(0, 0, 0, 0.35)',
+      },
+      borderRadius: {
+        '2xl': '1rem',
+        '3xl': '1.25rem',
       },
       animation: {
-        'pulse-slow': 'pulse 3s cubic-bezier(0.4,0,0.6,1) infinite',
-        'float-slow': 'float 7s ease-in-out infinite',
+        'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+        'float-slow': 'float 8s ease-in-out infinite',
       },
       keyframes: {
         float: {
-          '0%,100%': { transform: 'translateY(0)' },
-          '50%': { transform: 'translateY(-14px)' },
+          '0%, 100%': { transform: 'translateY(0)' },
+          '50%': { transform: 'translateY(-12px)' },
         },
       },
     },
