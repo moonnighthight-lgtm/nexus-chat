@@ -1,7 +1,19 @@
-import { useEffect, useState, useRef, useCallback } from 'react'
+import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { UserPlus, Search, Check, X, Ban, Copy, CheckCheck, MessageSquare, Loader2 } from 'lucide-react'
-import { api, resolveAvatarUrl } from '@/lib/api'
+import {
+  UserPlus,
+  Search,
+  Check,
+  X,
+  Ban,
+  Copy,
+  CheckCheck,
+  MessageSquare,
+  Loader2,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react'
+import { api } from '@/lib/api'
 import type { PublicUser, FriendWithMeta } from '@/lib/types'
 import { useAuth } from '@/stores/auth'
 import { useChat } from '@/stores/chat'
@@ -9,60 +21,70 @@ import { useChat } from '@/stores/chat'
 export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => void }) {
   const me = useAuth((s) => s.me)
   const { loadConversations, setActive } = useChat()
+
   const [tab, setTab] = useState<'friends' | 'add'>('friends')
   const [friends, setFriends] = useState<FriendWithMeta[]>([])
+  const [blocked, setBlocked] = useState<PublicUser[]>([])
+  const [showBlocked, setShowBlocked] = useState(false)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<PublicUser[]>([])
   const [copied, setCopied] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   function showToast(type: 'ok' | 'err', text: string) {
     setToast({ type, text })
-    setTimeout(() => setToast(null), 3000)
+    setTimeout(() => setToast(null), 3200)
   }
 
-  const load = useCallback(async (silent = false) => {
+  async function loadFriends() {
     try {
       const data = await api<{ friends: FriendWithMeta[] }>('/api/friends')
-      setFriends(data.friends)
+      setFriends(data.friends || [])
     } catch (err) {
-      if (!silent) {
-        showToast('err', (err as Error).message || 'Gagal memuat daftar teman')
-      }
-    } finally {
-      if (!silent) setLoading(false)
+      showToast('err', (err as Error).message || 'Gagal memuat daftar teman')
     }
-  }, [])
+  }
+
+  async function loadBlocked() {
+    try {
+      const data = await api<{ blocked: PublicUser[] }>('/api/friends/blocked')
+      setBlocked(data.blocked || [])
+    } catch {
+      setBlocked([])
+    }
+  }
+
+  async function loadAll() {
+    setLoading(true)
+    await Promise.all([loadFriends(), loadBlocked()])
+    setLoading(false)
+  }
 
   useEffect(() => {
-    void load()
-    pollRef.current = setInterval(() => {
-      void load(true)
-    }, 8000)
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current)
-    }
-  }, [load])
+    void loadAll()
+  }, [])
 
+  // Search user
   useEffect(() => {
     if (query.trim().length < 2) {
       setResults([])
       return
     }
-    const t = setTimeout(async () => {
+
+    const timer = setTimeout(async () => {
       try {
         const data = await api<{ users: PublicUser[] }>(
           `/api/users/search?q=${encodeURIComponent(query.trim())}`
         )
-        setResults(data.users)
+        setResults(data.users || [])
       } catch {
         setResults([])
       }
-    }, 300)
-    return () => clearTimeout(t)
+    }, 280)
+
+    return () => clearTimeout(timer)
   }, [query])
 
   async function addFriend(userId: string) {
@@ -73,8 +95,8 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
         method: 'POST',
         json: { user_id: userId },
       })
-      await load()
-      showToast('ok', 'Permintaan pertemanan berhasil dikirim!')
+      await loadFriends()
+      showToast('ok', 'Permintaan pertemanan berhasil dikirim')
       setTab('friends')
       setQuery('')
       setResults([])
@@ -85,47 +107,65 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
     }
   }
 
-  async function accept(id: string) {
-    setBusyId(id)
+  async function accept(friendshipId: string) {
+    setBusyId(friendshipId)
     try {
-      await api(`/api/friends/${id}/accept`, { method: 'POST' })
-      await load()
-      showToast('ok', 'Pertemanan diterima!')
+      await api(`/api/friends/${friendshipId}/accept`, { method: 'POST' })
+      await loadFriends()
+      showToast('ok', 'Pertemanan diterima')
     } catch (err) {
-      showToast('err', (err as Error).message || 'Gagal menerima')
+      showToast('err', (err as Error).message || 'Gagal menerima permintaan')
     } finally {
       setBusyId(null)
     }
   }
 
-  async function reject(id: string) {
-    setBusyId(id)
+  async function reject(friendshipId: string) {
+    setBusyId(friendshipId)
     try {
-      await api(`/api/friends/${id}/reject`, { method: 'POST' })
-      await load()
+      await api(`/api/friends/${friendshipId}/reject`, { method: 'POST' })
+      await loadFriends()
+    } catch (err) {
+      showToast('err', (err as Error).message || 'Gagal menolak')
     } finally {
       setBusyId(null)
     }
   }
 
-  async function remove(userId: string) {
+  async function removeFriend(userId: string) {
     setBusyId(userId)
     try {
       await api(`/api/friends/${userId}`, { method: 'DELETE' })
-      await load()
+      await loadFriends()
+      showToast('ok', 'Teman dihapus')
+    } catch (err) {
+      showToast('err', (err as Error).message || 'Gagal menghapus')
     } finally {
       setBusyId(null)
     }
   }
 
-  async function block(userId: string) {
+  async function blockUser(userId: string) {
     setBusyId(userId)
     try {
       await api(`/api/friends/${userId}/block`, { method: 'POST' })
-      await load()
-      showToast('ok', 'Pengguna diblokir')
+      await loadAll()
+      showToast('ok', 'Pengguna berhasil diblokir')
     } catch (err) {
       showToast('err', (err as Error).message || 'Gagal memblokir')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function unblockUser(userId: string) {
+    setBusyId(userId)
+    try {
+      await api(`/api/friends/${userId}/unblock`, { method: 'POST' })
+      await loadAll()
+      showToast('ok', 'Blokir berhasil dibuka')
+    } catch (err) {
+      showToast('err', (err as Error).message || 'Gagal membuka blokir')
     } finally {
       setBusyId(null)
     }
@@ -142,24 +182,29 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
       setActive(res.conversationId)
       onSelectChat?.()
     } catch (err) {
-      showToast('err', (err as Error).message || 'Gagal membuka obrolan')
+      showToast('err', (err as Error).message || 'Gagal membuka percakapan')
     } finally {
       setBusyId(null)
     }
   }
 
-  const pending = friends.filter((f) => f.friendshipStatus === 'pending' && f.direction === 'incoming')
-  const outgoing = friends.filter((f) => f.friendshipStatus === 'pending' && f.direction === 'outgoing')
+  const pending = friends.filter(
+    (f) => f.friendshipStatus === 'pending' && f.direction === 'incoming'
+  )
+  const outgoing = friends.filter(
+    (f) => f.friendshipStatus === 'pending' && f.direction === 'outgoing'
+  )
   const accepted = friends.filter((f) => f.friendshipStatus === 'accepted')
 
   return (
     <div className="relative flex h-full flex-col">
+      {/* Toast */}
       <AnimatePresence>
         {toast && (
           <motion.div
-            initial={{ opacity: 0, y: -10 }}
+            initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
+            exit={{ opacity: 0, y: -8 }}
             className={`mx-3 mt-2 rounded-xl border px-3 py-2 text-xs font-medium ${
               toast.type === 'ok'
                 ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
@@ -171,6 +216,7 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
         )}
       </AnimatePresence>
 
+      {/* Tabs */}
       <div className="flex gap-1 border-b border-white/10 p-3">
         <button
           type="button"
@@ -186,6 +232,7 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
             </span>
           )}
         </button>
+
         <button
           type="button"
           onClick={() => setTab('add')}
@@ -198,6 +245,7 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
         </button>
       </div>
 
+      {/* ===================== TAB: FRIENDS ===================== */}
       {tab === 'friends' ? (
         <div className="flex-1 overflow-y-auto p-3">
           {loading ? (
@@ -207,7 +255,8 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
               ))}
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {/* Incoming Requests */}
               {pending.length > 0 && (
                 <section>
                   <h3 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-neon-blue">
@@ -220,15 +269,17 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
                     >
                       <Avatar user={f} />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold text-white">{f.display_name}</div>
+                        <div className="truncate text-sm font-semibold text-white">
+                          {f.display_name}
+                        </div>
                         <div className="text-xs text-slate-400">{f.unique_id}</div>
                       </div>
                       <button
                         type="button"
                         disabled={busyId === f.friendshipId}
                         onClick={() => void accept(f.friendshipId)}
-                        title="Terima"
                         className="rounded-lg bg-emerald-500/20 p-2 text-emerald-400 hover:bg-emerald-500/30 disabled:opacity-50"
+                        title="Terima"
                       >
                         <Check className="h-4 w-4" />
                       </button>
@@ -236,8 +287,8 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
                         type="button"
                         disabled={busyId === f.friendshipId}
                         onClick={() => void reject(f.friendshipId)}
-                        title="Tolak"
                         className="rounded-lg bg-red-500/20 p-2 text-red-400 hover:bg-red-500/30 disabled:opacity-50"
+                        title="Tolak"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -246,23 +297,29 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
                 </section>
               )}
 
+              {/* Outgoing */}
               {outgoing.length > 0 && (
                 <section>
                   <h3 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
                     Menunggu Konfirmasi ({outgoing.length})
                   </h3>
                   {outgoing.map((f) => (
-                    <div key={f.id} className="glass mb-2 flex items-center gap-3 rounded-xl p-3 opacity-80">
+                    <div
+                      key={f.id}
+                      className="glass mb-2 flex items-center gap-3 rounded-xl p-3 opacity-80"
+                    >
                       <Avatar user={f} />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold text-white">{f.display_name}</div>
+                        <div className="truncate text-sm font-semibold text-white">
+                          {f.display_name}
+                        </div>
                         <div className="text-xs text-slate-500">{f.unique_id}</div>
                       </div>
                       <button
                         type="button"
-                        onClick={() => void remove(f.id)}
-                        title="Batalkan permintaan"
+                        onClick={() => void removeFriend(f.id)}
                         className="btn-ghost text-xs text-slate-400 hover:text-red-400"
+                        title="Batalkan"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -271,11 +328,16 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
                 </section>
               )}
 
+              {/* Accepted Friends */}
               <section>
                 <h3 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Teman ({accepted.length})
                 </h3>
-                {accepted.length === 0 && <EmptyState text="Belum punya teman. Tambah lewat tab Tambah." />}
+
+                {accepted.length === 0 && (
+                  <EmptyState text="Belum punya teman. Tambah lewat tab Tambah." />
+                )}
+
                 {accepted.map((f) => (
                   <div
                     key={f.id}
@@ -283,43 +345,96 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
                   >
                     <Avatar user={f} />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-semibold text-white">{f.display_name}</div>
+                      <div className="truncate text-sm font-semibold text-white">
+                        {f.display_name}
+                      </div>
                       <div className="text-xs text-slate-500">{f.unique_id}</div>
                     </div>
+
                     <button
                       type="button"
                       disabled={busyId === f.id}
                       onClick={() => void startDM(f.id)}
-                      title="Kirim Pesan"
                       className="rounded-lg bg-neon-blue/20 p-2 text-neon-blue transition hover:bg-neon-blue hover:text-white disabled:opacity-50"
+                      title="Kirim Pesan"
                     >
                       <MessageSquare className="h-4 w-4" />
                     </button>
+
                     <button
                       type="button"
-                      onClick={() => void block(f.id)}
-                      title="Blokir"
+                      onClick={() => void blockUser(f.id)}
                       className="btn-ghost hidden p-1.5 group-hover:block"
+                      title="Blokir"
                     >
                       <Ban className="h-4 w-4" />
                     </button>
+
                     <button
                       type="button"
-                      onClick={() => void remove(f.id)}
-                      title="Hapus Teman"
+                      onClick={() => void removeFriend(f.id)}
                       className="btn-ghost hidden p-1.5 text-red-400 group-hover:block"
+                      title="Hapus Teman"
                     >
                       <X className="h-4 w-4" />
                     </button>
                   </div>
                 ))}
               </section>
+
+              {/* Blocked Section */}
+              <section className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBlocked(!showBlocked)}
+                  className="mb-2 flex w-full items-center justify-between px-1 text-xs font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300"
+                >
+                  <span>Diblokir ({blocked.length})</span>
+                  {showBlocked ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+
+                {showBlocked && (
+                  <div className="space-y-2">
+                    {blocked.length === 0 && (
+                      <p className="px-1 text-xs text-slate-500">Tidak ada pengguna yang diblokir.</p>
+                    )}
+                    {blocked.map((u) => (
+                      <div key={u.id} className="glass flex items-center gap-3 rounded-xl p-3">
+                        <Avatar user={u} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-semibold text-white">
+                            {u.display_name}
+                          </div>
+                          <div className="text-xs text-slate-500">{u.unique_id}</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyId === u.id}
+                          onClick={() => void unblockUser(u.id)}
+                          className="btn-neon px-3 py-1.5 text-xs disabled:opacity-60"
+                        >
+                          {busyId === u.id ? '...' : 'Buka Blokir'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
           )}
         </div>
       ) : (
+        /* ===================== TAB: ADD ===================== */
         <div className="flex-1 overflow-y-auto p-3">
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass mb-4 rounded-xl p-4">
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            className="glass mb-4 rounded-xl p-4"
+          >
             <div className="mb-1 text-xs font-medium text-slate-400">Unique ID Anda</div>
             <button
               type="button"
@@ -331,9 +446,15 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
               className="flex w-full items-center justify-between rounded-lg bg-white/5 px-3 py-2 font-mono text-sm text-neon-blue hover:bg-white/10"
             >
               {me?.unique_id}
-              {copied ? <CheckCheck className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
+              {copied ? (
+                <CheckCheck className="h-4 w-4 text-emerald-400" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
             </button>
-            <p className="mt-2 text-[11px] text-slate-500">Bagikan ID ini agar teman bisa menemukan Anda.</p>
+            <p className="mt-2 text-[11px] text-slate-500">
+              Bagikan ID ini agar teman bisa menemukan Anda.
+            </p>
           </motion.div>
 
           <div className="relative mb-3">
@@ -358,9 +479,12 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
                 >
                   <Avatar user={u} />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-semibold text-white">{u.display_name}</div>
+                    <div className="truncate text-sm font-semibold text-white">
+                      {u.display_name}
+                    </div>
                     <div className="text-xs text-slate-400">{u.unique_id}</div>
                   </div>
+
                   {u.id === me?.id ? (
                     <span className="text-xs text-slate-500">Anda</span>
                   ) : existing?.friendshipStatus === 'accepted' ? (
@@ -392,6 +516,7 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
                 </motion.div>
               )
             })}
+
             {query.length >= 2 && results.length === 0 && (
               <EmptyState text="Tidak ditemukan. Pastikan Unique ID benar (contoh: #NX-2427)." />
             )}
@@ -401,6 +526,8 @@ export default function FriendsPanel({ onSelectChat }: { onSelectChat?: () => vo
     </div>
   )
 }
+
+/* ===================== HELPERS ===================== */
 
 export function Avatar({
   user,
@@ -418,12 +545,17 @@ export function Avatar({
           ? 'ring-red-400'
           : 'ring-slate-600'
 
-  const src = resolveAvatarUrl(user.avatar_url)
-
   return (
-    <div className={`relative shrink-0 rounded-full ring-2 ${ring}`} style={{ width: size, height: size }}>
-      {src ? (
-        <img src={src} alt={user.display_name} className="h-full w-full rounded-full object-cover" />
+    <div
+      className={`relative shrink-0 rounded-full ring-2 ${ring}`}
+      style={{ width: size, height: size }}
+    >
+      {user.avatar_url ? (
+        <img
+          src={user.avatar_url}
+          alt={user.display_name}
+          className="h-full w-full rounded-full object-cover"
+        />
       ) : (
         <div
           className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-neon-blue/60 to-neon-purple/60 font-semibold text-white"
@@ -435,7 +567,11 @@ export function Avatar({
       {user.status && (
         <span
           className="absolute -bottom-0.5 -right-0.5 block rounded-full border-2 border-bg-card"
-          style={{ width: size * 0.3, height: size * 0.3, background: statusColor(user.status) }}
+          style={{
+            width: size * 0.3,
+            height: size * 0.3,
+            background: statusColor(user.status),
+          }}
         />
       )}
     </div>
@@ -443,7 +579,13 @@ export function Avatar({
 }
 
 export function statusColor(status?: string): string {
-  return status === 'online' ? '#34d399' : status === 'idle' ? '#fbbf24' : status === 'dnd' ? '#f87171' : '#475569'
+  return status === 'online'
+    ? '#34d399'
+    : status === 'idle'
+      ? '#fbbf24'
+      : status === 'dnd'
+        ? '#f87171'
+        : '#475569'
 }
 
 function EmptyState({ text }: { text: string }) {
