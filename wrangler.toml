@@ -29,7 +29,8 @@ new_sqlite_classes = ["ChatRoom", "Presence"]
 
 [vars]
 APP_URL = "https://nexus-chat.moonnighthight.workers.dev"
-GOOGLE_REDIRECT_URI = "https://workers.dev"
+# Full Google OAuth callback URL (must match Google Cloud Console)
+GOOGLE_REDIRECT_URI = "https://nexus-chat.moonnighthight.workers.dev/api/auth/google/callback"
 
 [observability]
 enabled = true

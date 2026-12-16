@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '@/stores/auth'
+import { useUI } from '@/stores/ui'
 import Landing from '@/pages/Landing'
 import AuthPage from '@/pages/AuthPage'
 import MainApp, { Loader } from '@/pages/MainApp'
 
 export default function App() {
   const { me, loading, init } = useAuth()
+  const initUI = useUI((s) => s.initUI)
   const [showAuth, setShowAuth] = useState(false)
 
   useEffect(() => {
+    initUI()
     void init()
-  }, [init])
+  }, [init, initUI])
 
   // Tangkap token dari redirect Google OAuth
   useEffect(() => {
